@@ -70,7 +70,7 @@ sh Tests/run.sh         # Run the geometry tests
 
 ## Behavior and verification
 
-WindowFill listens for macOS Accessibility move and resize events. It recognizes a focused window transitioning to the full usable frame or the standard eight-point inset used by tiled-window margins. Manually resizing to the same geometry can also trigger it. Half and quarter tiles and windows already filled when they gain focus are ignored. Apps that report a substantially different frame or omit the relevant events can be missed.
+WindowFill listens for macOS Accessibility events. It recognizes a focused window transitioning to the full usable frame or the standard eight-point inset used by tiled-window margins. It also reapplies the overhang when a newly opened window restores to one of those frames. Manually resizing to the same geometry can also trigger it. Half and quarter tiles are ignored, and simply switching to an already-filled window leaves it alone. Apps that report a substantially different frame or omit the relevant events can be missed.
 
 Live tests triggered the actual Fill menu action in Apple Terminal and in two freshly activated AppKit test windows. The listener applied a three-point right overhang in each case and left a left-half tile alone.
 

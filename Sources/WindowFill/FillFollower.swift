@@ -42,8 +42,10 @@ final class FillFollower {
         }
     }
     private var pending: DispatchWorkItem?
+    private var createdWindows: [AXUIElement] = []
     private var activationObserver: NSObjectProtocol?
     private var activationCheck: Timer?
+    private var startedAt: Date?
 
     init(onFill: @escaping (WindowSnapshot) -> Void) {
         self.onFill = onFill
@@ -51,6 +53,7 @@ final class FillFollower {
 
     func start() {
         guard activationObserver == nil else { return }
+        startedAt = Date()
         activationObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
         ) { [weak self] _ in
@@ -77,6 +80,7 @@ final class FillFollower {
         observedPID = nil
         previous = nil
         lastExternalWindow = nil
+        startedAt = nil
     }
 
     private func observeFrontmostApp() {
@@ -90,10 +94,10 @@ final class FillFollower {
         guard let app, app.processIdentifier != getpid() else { return }
         lastExternalWindow = nil
         var newObserver: AXObserver?
-        let result = AXObserverCreate(app.processIdentifier, { _, _, notification, context in
+        let result = AXObserverCreate(app.processIdentifier, { _, element, notification, context in
             guard let context else { return }
             Unmanaged<FillFollower>.fromOpaque(context).takeUnretainedValue()
-                .receive(notification as String)
+                .receive(notification as String, element: element)
         }, &newObserver)
         guard result == .success, let newObserver else { return }
 
@@ -115,29 +119,41 @@ final class FillFollower {
         previous = try? WindowSnapshot()
         observer = newObserver
         CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(newObserver), .defaultMode)
+
+        // A relaunched app can restore its first window before AX observation
+        // attaches. Only treat that first snapshot as new for a recent launch.
+        if let startedAt, let launchDate = app.launchDate, launchDate >= startedAt,
+           Date().timeIntervalSince(launchDate) < 3,
+           let previous {
+            createdWindows.append(previous.window.element)
+            queueSettledCheck()
+        }
     }
 
     private func stopObserving() {
         pending?.cancel()
         pending = nil
+        createdWindows.removeAll()
         if let observer {
             CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .defaultMode)
         }
         observer = nil
     }
 
-    private func receive(_ notification: String) {
-        if notification == kAXFocusedWindowChangedNotification || notification == kAXWindowCreatedNotification {
+    private func receive(_ notification: String, element: AXUIElement) {
+        if notification == kAXWindowCreatedNotification {
+            createdWindows.append(element)
+        } else if notification == kAXFocusedWindowChangedNotification {
             let current = try? WindowSnapshot()
             if let current, let previous, CFEqual(current.window.element, previous.window.element) {
                 return
             }
-            pending?.cancel()
-            pending = nil
             previous = current
-            return
         }
+        queueSettledCheck()
+    }
 
+    private func queueSettledCheck() {
         // Native Fill animates and can emit several resize events per frame.
         pending?.cancel()
         let work = DispatchWorkItem { [weak self] in self?.checkSettledFrame() }
@@ -150,10 +166,15 @@ final class FillFollower {
         let old = previous
         let current = try? WindowSnapshot()
         previous = current
-        guard let old, let current,
-              CFEqual(old.window.element, current.window.element),
-              !Geometry.looksFilled(old.frame, in: old.usable),
+        let created = createdWindows
+        createdWindows.removeAll()
+        guard let current, current.window.application.processIdentifier == observedPID,
               Geometry.looksFilled(current.frame, in: current.usable) else { return }
+        let isNewWindow = created.contains { CFEqual($0, current.window.element) }
+        let becameFilled = old.map {
+            CFEqual($0.window.element, current.window.element) && !Geometry.looksFilled($0.frame, in: $0.usable)
+        } ?? false
+        guard isNewWindow || becameFilled else { return }
 
         onFill(current)
         // Record the applied frame so our own AX events do not trigger another fill.
