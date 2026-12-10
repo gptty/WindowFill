@@ -48,6 +48,26 @@ enum Geometry {
         return matches(frame, usable.insetBy(dx: 8, dy: 8))
     }
 
+    static func hasOverhang(_ frame: CGRect, in usable: CGRect) -> Bool {
+        frame.minX < usable.minX - 0.5 || frame.maxX > usable.maxX + 0.5
+    }
+
+    static func lostOverhang(_ frame: CGRect, in usable: CGRect,
+                             before: CGRect, usableBefore: CGRect) -> Bool {
+        let oldLeft = max(0, usableBefore.minX - before.minX)
+        let oldRight = max(0, before.maxX - usableBefore.maxX)
+        let left = usable.minX - frame.minX
+        let right = frame.maxX - usable.maxX
+        guard oldLeft - left > 0.5 || oldRight - right > 0.5 else { return false }
+        if looksFilled(frame, in: usable) { return true }
+
+        // The system can clamp just one border while retaining the other.
+        guard abs(left) <= 0.5 || abs(left - oldLeft) <= 0.5,
+              abs(right) <= 0.5 || abs(right - oldRight) <= 0.5 else { return false }
+        let verticalFrame = CGRect(x: usable.minX, y: frame.minY, width: usable.width, height: frame.height)
+        return matches(verticalFrame, usable)
+    }
+
     static func mismatchedEdges(of actual: CGRect, against target: CGRect) -> [(edge: String, delta: CGFloat)] {
         let bottomDelta = actual.maxY - target.maxY
         var edges: [(edge: String, delta: CGFloat)] = [

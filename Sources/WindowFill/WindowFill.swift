@@ -74,12 +74,14 @@ enum WindowFill {
                 throw FillError("--follow-fill requires macOS 15 or later.")
             }
             let follower = FillFollower { snapshot in
+                defer { fflush(stdout) }
                 do {
                     _ = try fill(snapshot, left: options.left, right: options.right, dryRun: options.dryRun)
+                    return options.dryRun ? nil : try WindowSnapshot(window: snapshot.window)
                 } catch {
                     report(error.localizedDescription)
+                    return nil
                 }
-                fflush(stdout)
             }
             print("Watching for macOS Fill. Press Control-C to stop.")
             fflush(stdout)

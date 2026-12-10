@@ -30,7 +30,7 @@ struct WindowSnapshot {
 }
 
 final class FillFollower {
-    private let onFill: (WindowSnapshot) -> Void
+    private let onFill: (WindowSnapshot) -> WindowSnapshot?
     private var observer: AXObserver?
     private var observedPID: pid_t?
     private(set) var lastExternalWindow: FocusedWindow?
@@ -46,18 +46,33 @@ final class FillFollower {
     private var activationObserver: NSObjectProtocol?
     private var activationCheck: Timer?
     private var startedAt: Date?
+    private var sleepObservers: [NSObjectProtocol] = []
+    private var extendedWindows: [WindowSnapshot] = []
+    private var sleepingWindows: [WindowSnapshot]?
+    private var wakeCheck: DispatchWorkItem?
 
-    init(onFill: @escaping (WindowSnapshot) -> Void) {
+    init(onFill: @escaping (WindowSnapshot) -> WindowSnapshot?) {
         self.onFill = onFill
     }
 
     func start() {
         guard activationObserver == nil else { return }
         startedAt = Date()
-        activationObserver = NSWorkspace.shared.notificationCenter.addObserver(
+        let center = NSWorkspace.shared.notificationCenter
+        activationObserver = center.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
         ) { [weak self] _ in
             self?.observeFrontmostApp()
+        }
+        for name in [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification] {
+            sleepObservers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                self?.rememberBeforeSleep()
+            })
+        }
+        for name in [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification] {
+            sleepObservers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                self?.scheduleWakeCheck(after: 0.9, retry: true)
+            })
         }
         // A command-line process can miss a workspace activation notification.
         // Check the frontmost PID as a fallback, without polling window frames.
@@ -76,6 +91,12 @@ final class FillFollower {
             NSWorkspace.shared.notificationCenter.removeObserver(activationObserver)
         }
         activationObserver = nil
+        sleepObservers.forEach(NSWorkspace.shared.notificationCenter.removeObserver)
+        sleepObservers.removeAll()
+        wakeCheck?.cancel()
+        wakeCheck = nil
+        sleepingWindows = nil
+        extendedWindows.removeAll()
         stopObserving()
         observedPID = nil
         previous = nil
@@ -176,8 +197,60 @@ final class FillFollower {
         } ?? false
         guard isNewWindow || becameFilled else { return }
 
-        onFill(current)
+        let applied = applyFill(current)
         // Record the applied frame so our own AX events do not trigger another fill.
-        previous = (try? WindowSnapshot()) ?? current
+        previous = applied ?? current
+    }
+
+    @discardableResult
+    func applyFill(_ snapshot: WindowSnapshot) -> WindowSnapshot? {
+        let applied = onFill(snapshot)
+        extendedWindows.removeAll {
+            $0.window.application.isTerminated || CFEqual($0.window.element, snapshot.window.element)
+        }
+        if let applied, Geometry.hasOverhang(applied.frame, in: applied.usable) {
+            extendedWindows.append(applied)
+        }
+        return applied
+    }
+
+    private func rememberBeforeSleep() {
+        guard sleepingWindows == nil else { return }
+        extendedWindows = extendedWindows.filter { saved in
+            guard !saved.window.application.isTerminated,
+                  let current = try? WindowSnapshot(window: saved.window) else { return false }
+            return (current.usable == saved.usable && Geometry.matches(current.frame, saved.frame))
+                || Geometry.lostOverhang(current.frame, in: current.usable,
+                                         before: saved.frame, usableBefore: saved.usable)
+        }
+        sleepingWindows = extendedWindows
+    }
+
+    private func scheduleWakeCheck(after delay: TimeInterval, retry: Bool) {
+        guard let sleepingWindows, !sleepingWindows.isEmpty else {
+            self.sleepingWindows = nil
+            return
+        }
+        wakeCheck?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.wakeCheck = nil
+            for saved in sleepingWindows {
+                guard !saved.window.application.isTerminated, !saved.window.application.isHidden,
+                      saved.window.canRestoreOverhang,
+                      let current = try? WindowSnapshot(window: saved.window),
+                      Geometry.lostOverhang(current.frame, in: current.usable,
+                                            before: saved.frame, usableBefore: saved.usable) else { continue }
+                self.applyFill(current)
+            }
+            if retry {
+                // The display layout can be reconfigured again after waking.
+                self.scheduleWakeCheck(after: 1.6, retry: false)
+            } else {
+                self.sleepingWindows = nil
+            }
+        }
+        wakeCheck = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 }

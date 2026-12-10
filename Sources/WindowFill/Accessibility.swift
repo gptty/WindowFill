@@ -59,6 +59,13 @@ struct FocusedWindow {
         return CGRect(origin: position, size: size)
     }
 
+    var canRestoreOverhang: Bool {
+        [kAXMinimizedAttribute, "AXFullScreen"].allSatisfy { attribute in
+            let value = (try? Self.read(attribute, from: element)) as? NSNumber
+            return value?.boolValue != true
+        }
+    }
+
     func apply(_ target: CGRect, from original: CGRect,
                usableRight: CGFloat) throws -> (frame: CGRect, writeErrors: [String]) {
         var current = original

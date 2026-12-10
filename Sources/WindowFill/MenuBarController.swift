@@ -164,7 +164,7 @@ final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if followsFill, AXIsProcessTrusted(), let target,
            let current = try? WindowSnapshot(window: target.window),
            current.frame == target.frame, current.usable == target.usable {
-            applyFill(current)
+            follower.applyFill(current)
         }
     }
 
@@ -219,14 +219,16 @@ final class MenuBarController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    private func applyFill(_ snapshot: WindowSnapshot) {
+    private func applyFill(_ snapshot: WindowSnapshot) -> WindowSnapshot? {
         do {
             let result = try WindowFill.fill(snapshot, left: left, right: right)
             lastFilledWindow = try? WindowSnapshot(window: snapshot.window)
             let appName = snapshot.window.appName
             lastResult = result == 0 ? "Filled \(appName)" : "\(appName) constrained the fill"
+            return lastFilledWindow
         } catch {
             lastResult = error.localizedDescription
+            return nil
         }
     }
 }

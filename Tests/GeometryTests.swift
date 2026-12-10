@@ -13,7 +13,8 @@ enum GeometryTests {
         testResizeOriginMakesRoomForRightOverhangOnTheFirstResize()
         testFillDetectionIgnoresOtherTileSizes()
         testReducedOffsetsStillRequestHorizontalPlacement()
-        print("Passed 10 geometry tests.")
+        testWakeRestorationDetectsAClampedOverhang()
+        print("Passed 11 geometry tests.")
     }
 
     private static func equal<T: Equatable>(_ actual: T, _ expected: T, line: UInt = #line) {
@@ -119,5 +120,21 @@ enum GeometryTests {
         equal(Geometry.matches(fractional, target), true)
         equal(Geometry.needsPlacement(fractional, target), true)
         equal(Geometry.needsPlacement(target, target), false)
+    }
+
+    private static func testWakeRestorationDetectsAClampedOverhang() {
+        let usable = CGRect(x: 0, y: 30, width: 1408, height: 791)
+        let extended = CGRect(x: -3, y: 30, width: 1416, height: 790)
+        let rightClamped = CGRect(x: -3, y: 30, width: 1411, height: 790)
+        let halfTile = CGRect(x: 0, y: 30, width: 704, height: 791)
+        let newDisplay = CGRect(x: -1280, y: -750, width: 1280, height: 720)
+
+        equal(Geometry.hasOverhang(extended, in: usable), true)
+        equal(Geometry.hasOverhang(usable, in: usable), false)
+        equal(Geometry.lostOverhang(usable, in: usable, before: extended, usableBefore: usable), true)
+        equal(Geometry.lostOverhang(rightClamped, in: usable, before: extended, usableBefore: usable), true)
+        equal(Geometry.lostOverhang(newDisplay, in: newDisplay, before: extended, usableBefore: usable), true)
+        equal(Geometry.lostOverhang(extended, in: usable, before: extended, usableBefore: usable), false)
+        equal(Geometry.lostOverhang(halfTile, in: usable, before: extended, usableBefore: usable), false)
     }
 }
