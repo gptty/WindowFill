@@ -126,6 +126,9 @@ enum GeometryTests {
         let usable = CGRect(x: 0, y: 30, width: 1408, height: 791)
         let extended = CGRect(x: -3, y: 30, width: 1416, height: 790)
         let rightClamped = CGRect(x: -3, y: 30, width: 1411, height: 790)
+        let widthCapped = CGRect(x: -3, y: 30, width: 1408, height: 790)
+        let constrained = CGRect(x: 0, y: 45, width: 1413, height: 765)
+        let constrainedClamped = CGRect(x: 0, y: 45, width: 1408, height: 765)
         let halfTile = CGRect(x: 0, y: 30, width: 704, height: 791)
         let newDisplay = CGRect(x: -1280, y: -750, width: 1280, height: 720)
 
@@ -133,6 +136,10 @@ enum GeometryTests {
         equal(Geometry.hasOverhang(usable, in: usable), false)
         equal(Geometry.lostOverhang(usable, in: usable, before: extended, usableBefore: usable), true)
         equal(Geometry.lostOverhang(rightClamped, in: usable, before: extended, usableBefore: usable), true)
+        equal(Geometry.lostOverhang(widthCapped, in: usable, before: extended, usableBefore: usable), true)
+        equal(Geometry.lostOverhang(constrainedClamped, in: usable, before: constrained, usableBefore: usable), true)
+        equal(Geometry.lostOverhang(constrainedClamped.offsetBy(dx: 0, dy: 30), in: usable,
+                                   before: constrained, usableBefore: usable), false)
         equal(Geometry.lostOverhang(newDisplay, in: newDisplay, before: extended, usableBefore: usable), true)
         equal(Geometry.lostOverhang(extended, in: usable, before: extended, usableBefore: usable), false)
         equal(Geometry.lostOverhang(halfTile, in: usable, before: extended, usableBefore: usable), false)

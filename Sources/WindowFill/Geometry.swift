@@ -52,20 +52,36 @@ enum Geometry {
         frame.minX < usable.minX - 0.5 || frame.maxX > usable.maxX + 0.5
     }
 
-    static func lostOverhang(_ frame: CGRect, in usable: CGRect,
-                             before: CGRect, usableBefore: CGRect) -> Bool {
+    static func isMissingOverhang(_ frame: CGRect, in usable: CGRect,
+                                  before: CGRect, usableBefore: CGRect) -> Bool {
         let oldLeft = max(0, usableBefore.minX - before.minX)
         let oldRight = max(0, before.maxX - usableBefore.maxX)
         let left = usable.minX - frame.minX
         let right = frame.maxX - usable.maxX
-        guard oldLeft - left > 0.5 || oldRight - right > 0.5 else { return false }
+        return oldLeft - left > 0.5 || oldRight - right > 0.5
+    }
+
+    static func lostOverhang(_ frame: CGRect, in usable: CGRect,
+                             before: CGRect, usableBefore: CGRect) -> Bool {
+        guard isMissingOverhang(frame, in: usable, before: before, usableBefore: usableBefore) else { return false }
         if looksFilled(frame, in: usable) { return true }
 
-        // The system can clamp just one border while retaining the other.
-        guard abs(left) <= 0.5 || abs(left - oldLeft) <= 0.5,
-              abs(right) <= 0.5 || abs(right - oldRight) <= 0.5 else { return false }
+        let oldLeft = max(0, usableBefore.minX - before.minX)
+        let oldRight = max(0, before.maxX - usableBefore.maxX)
+        let left = usable.minX - frame.minX
+        let right = frame.maxX - usable.maxX
+        let anchoredLeft = abs(left) <= 0.5 || abs(left - oldLeft) <= 0.5
+        let anchoredRight = abs(right) <= 0.5 || abs(right - oldRight) <= 0.5
+        // macOS can cap the width while leaving one edge at its former offset.
+        let widthCapped = abs(frame.width - usable.width) <= 0.5
+        guard (anchoredLeft && anchoredRight) || (widthCapped && (anchoredLeft || anchoredRight)) else { return false }
         let verticalFrame = CGRect(x: usable.minX, y: frame.minY, width: usable.width, height: frame.height)
-        return matches(verticalFrame, usable)
+        if matches(verticalFrame, usable) { return true }
+
+        // Some apps already had a constrained height before the width changed.
+        let previousPlacement = CGRect(x: usable.minX, y: usable.minY + (before.minY - usableBefore.minY),
+                                       width: usable.width, height: usable.height + (before.height - usableBefore.height))
+        return matches(verticalFrame, previousPlacement)
     }
 
     static func mismatchedEdges(of actual: CGRect, against target: CGRect) -> [(edge: String, delta: CGFloat)] {
