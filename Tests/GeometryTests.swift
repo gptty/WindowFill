@@ -14,7 +14,8 @@ enum GeometryTests {
         testFillDetectionIgnoresOtherTileSizes()
         testReducedOffsetsStillRequestHorizontalPlacement()
         testWakeRestorationDetectsAClampedOverhang()
-        print("Passed 11 geometry tests.")
+        testEdgeShift()
+        print("Passed 12 geometry tests.")
     }
 
     private static func equal<T: Equatable>(_ actual: T, _ expected: T, line: UInt = #line) {
@@ -143,5 +144,17 @@ enum GeometryTests {
         equal(Geometry.lostOverhang(newDisplay, in: newDisplay, before: extended, usableBefore: usable), true)
         equal(Geometry.lostOverhang(extended, in: usable, before: extended, usableBefore: usable), false)
         equal(Geometry.lostOverhang(halfTile, in: usable, before: extended, usableBefore: usable), false)
+    }
+
+    private static func testEdgeShift() {
+        let screen = CGRect(x: -1440, y: 30, width: 1440, height: 800)
+        let right = Geometry.filledFrame(in: screen, left: 0, right: 3)!
+        let left = right.offsetBy(dx: -3, dy: 0)
+        equal(Geometry.lostOverhang(left, in: screen, before: right, usableBefore: screen), true)
+        equal(Geometry.shiftedToEdge(right, in: screen, before: left, usableBefore: screen), true)
+        for other in [right, screen, left.offsetBy(dx: -2, dy: 0), left.offsetBy(dx: 0, dy: 4),
+                      left.insetBy(dx: 0, dy: 10)] {
+            equal(Geometry.shiftedToEdge(other, in: screen, before: right, usableBefore: screen), false)
+        }
     }
 }

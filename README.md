@@ -74,6 +74,8 @@ WindowFill listens for macOS Accessibility events. It recognizes a focused windo
 
 Live tests triggered the actual Fill menu action in Apple Terminal and in two freshly activated AppKit test windows. The listener applied a three-point right overhang in each case and left a left-half tile alone.
 
+If an extended window slides sideways until one edge snaps flush with the screen, WindowFill restores the offsets when it detects the move or the app becomes active again. This applies only to windows WindowFill has already extended and whose width and vertical placement remain unchanged.
+
 After sleep, WindowFill checks windows it extended while running and restores overhangs that macOS clamped, including on windows behind another app. It retries briefly while the display settles and checks again when you switch desktops, in case a window on another desktop was unavailable during wake.
 
 - WindowFill uses the display with the greatest overlap with the focused window. For an entirely off-screen window, it chooses the display nearest its center. Display and window coordinates are printed in the same global top-left coordinate system.

@@ -32,6 +32,8 @@ struct WindowSnapshot {
 
 final class FillFollower {
     private static let wakeRetryDelays: [TimeInterval] = [0.8, 1.7, 2.5, 5, 5]
+    private let edgeLog = Logger(subsystem: "local.windowfill.app", category: "EdgeRecovery")
+    private var lastCorrection: (element: AXUIElement, time: TimeInterval)?
     private let wakeLog = Logger(subsystem: "local.windowfill.app", category: "WakeRecovery")
     private let onFill: (WindowSnapshot) -> WindowSnapshot?
     private var observer: AXObserver?
@@ -117,6 +119,7 @@ final class FillFollower {
         spaceObserver = nil
         cancelRecoveryChecks()
         isSleeping = false
+        lastCorrection = nil
         extendedWindows.removeAll()
         stopObserving()
         observedPID = nil
@@ -162,6 +165,9 @@ final class FillFollower {
         observer = newObserver
         CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(newObserver), .defaultMode)
 
+        // A background app can shift while its AX observer is detached.
+        if let previous, shiftedPlacement(previous) != nil { queueSettledCheck() }
+
         // A relaunched app can restore its first window before AX observation
         // attaches. Only treat that first snapshot as new for a recent launch.
         if let startedAt, let launchDate = app.launchDate, launchDate >= startedAt,
@@ -203,6 +209,14 @@ final class FillFollower {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
     }
 
+    private func shiftedPlacement(_ current: WindowSnapshot) -> WindowSnapshot? {
+        extendedWindows.first {
+            CFEqual($0.window.element, current.window.element)
+                && Geometry.shiftedToEdge(current.frame, in: current.usable,
+                                          before: $0.frame, usableBefore: $0.usable)
+        }
+    }
+
     private func checkSettledFrame() {
         pending = nil
         let old = previous
@@ -212,6 +226,22 @@ final class FillFollower {
         createdWindows.removeAll()
         guard let current, current.window.application.processIdentifier == observedPID, !isSleeping else { return }
         if !Geometry.looksFilled(current.frame, in: current.usable) {
+            if let saved = shiftedPlacement(current) {
+                let now = ProcessInfo.processInfo.systemUptime
+                if let lastCorrection, CFEqual(lastCorrection.element, current.window.element),
+                   now - lastCorrection.time < 3 { return }
+                guard current.window.canRestoreOverhang else { return }
+                lastCorrection = (current.window.element, now)
+                // Keep the successful placement if the app refuses the move.
+                let applied = onFill(current)
+                let restored = applied.map { Geometry.matches($0.frame, saved.frame) } ?? false
+                if restored, let applied {
+                    rememberPlacement(applied)
+                    previous = applied
+                }
+                edgeLog.notice("Edge shift for PID \(current.window.application.processIdentifier, privacy: .public), restored: \(restored, privacy: .public)")
+                return
+            }
             // Forget a window that was moved out of its Fill placement during
             // normal use. Intermediate frames during wake can still settle.
             if wakeCheck == nil && spaceCheck == nil {

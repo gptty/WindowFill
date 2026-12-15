@@ -61,10 +61,27 @@ enum Geometry {
         return oldLeft - left > 0.5 || oldRight - right > 0.5
     }
 
+    // A wider-than-screen window can slide until one edge is flush.
+    // Compare relative to each display so a changed origin is harmless.
+    static func shiftedToEdge(_ frame: CGRect, in usable: CGRect,
+                              before: CGRect, usableBefore: CGRect) -> Bool {
+        let left = usableBefore.minX - before.minX
+        let right = before.maxX - usableBefore.maxX
+        guard left >= -0.5, right >= -0.5, before.width > usableBefore.width + 0.5,
+              abs(frame.width - before.width) <= 0.5,
+              abs(usable.width - usableBefore.width) <= 0.5,
+              abs((frame.minY - usable.minY) - (before.minY - usableBefore.minY)) <= 0.5,
+              abs((frame.maxY - usable.maxY) - (before.maxY - usableBefore.maxY)) <= 1 else { return false }
+        return (right > 0.5 && abs(frame.maxX - usable.maxX) <= 0.5 && frame.minX < usable.minX - 0.5)
+            || (left > 0.5 && abs(frame.minX - usable.minX) <= 0.5 && frame.maxX > usable.maxX + 0.5)
+    }
+
     static func lostOverhang(_ frame: CGRect, in usable: CGRect,
                              before: CGRect, usableBefore: CGRect) -> Bool {
         guard isMissingOverhang(frame, in: usable, before: before, usableBefore: usableBefore) else { return false }
-        if looksFilled(frame, in: usable) { return true }
+        if looksFilled(frame, in: usable) || shiftedToEdge(frame, in: usable, before: before, usableBefore: usableBefore) {
+            return true
+        }
 
         let oldLeft = max(0, usableBefore.minX - before.minX)
         let oldRight = max(0, before.maxX - usableBefore.maxX)
