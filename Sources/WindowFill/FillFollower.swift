@@ -50,7 +50,8 @@ final class FillFollower {
     private var createdWindows: [AXUIElement] = []
     private var activationObserver: NSObjectProtocol?
     private var activationCheck: Timer?
-    private var startedAt: Date?
+    private var focusCheckPending = false
+    private var retryFocusRead = false
     private var sleepObservers: [NSObjectProtocol] = []
     private var displayObserver: NSObjectProtocol?
     private var spaceObserver: NSObjectProtocol?
@@ -65,7 +66,6 @@ final class FillFollower {
 
     func start() {
         guard activationObserver == nil else { return }
-        startedAt = Date()
         let center = NSWorkspace.shared.notificationCenter
         activationObserver = center.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
@@ -93,6 +93,7 @@ final class FillFollower {
             forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main
         ) { [weak self] _ in
             self?.queueSpaceRecovery()
+            self?.queueFocusCheck()
         }
         // A command-line process can miss a workspace activation notification.
         // Check the frontmost PID as a fallback, without polling window frames.
@@ -125,7 +126,6 @@ final class FillFollower {
         observedPID = nil
         previous = nil
         lastExternalWindow = nil
-        startedAt = nil
     }
 
     private func observeFrontmostApp() {
@@ -165,22 +165,21 @@ final class FillFollower {
         observer = newObserver
         CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(newObserver), .defaultMode)
 
-        // A background app can shift while its AX observer is detached.
-        if let previous, shiftedPlacement(previous) != nil { queueSettledCheck() }
+        // Includes startup and apps that restored a window before AX attached.
+        queueFocusCheck()
+    }
 
-        // A relaunched app can restore its first window before AX observation
-        // attaches. Only treat that first snapshot as new for a recent launch.
-        if let startedAt, let launchDate = app.launchDate, launchDate >= startedAt,
-           Date().timeIntervalSince(launchDate) < 3,
-           let previous {
-            createdWindows.append(previous.window.element)
-            queueSettledCheck()
-        }
+    private func queueFocusCheck() {
+        focusCheckPending = true
+        retryFocusRead = true
+        queueSettledCheck()
     }
 
     private func stopObserving() {
         pending?.cancel()
         pending = nil
+        focusCheckPending = false
+        retryFocusRead = false
         createdWindows.removeAll()
         if let observer {
             CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .defaultMode)
@@ -192,11 +191,8 @@ final class FillFollower {
         if notification == kAXWindowCreatedNotification {
             createdWindows.append(element)
         } else if notification == kAXFocusedWindowChangedNotification {
-            let current = try? WindowSnapshot()
-            if let current, let previous, CFEqual(current.window.element, previous.window.element) {
-                return
-            }
-            previous = current
+            queueFocusCheck()
+            return
         }
         queueSettledCheck()
     }
@@ -222,6 +218,14 @@ final class FillFollower {
         let old = previous
         let current = try? WindowSnapshot()
         previous = current
+        // Focus can arrive before the app exposes its restored window.
+        if current == nil, focusCheckPending, retryFocusRead, !isSleeping {
+            retryFocusRead = false
+            queueSettledCheck()
+            return
+        }
+        let checkFocus = focusCheckPending
+        focusCheckPending = false
         let created = createdWindows
         createdWindows.removeAll()
         guard let current, current.window.application.processIdentifier == observedPID, !isSleeping else { return }
@@ -258,7 +262,7 @@ final class FillFollower {
         let becameFilled = old.map {
             CFEqual($0.window.element, current.window.element) && !Geometry.looksFilled($0.frame, in: $0.usable)
         } ?? false
-        guard isNewWindow || becameFilled else { return }
+        guard checkFocus || isNewWindow || becameFilled else { return }
 
         let applied = applyFill(current)
         // Record the applied frame so our own AX events do not trigger another fill.
